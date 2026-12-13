@@ -1,0 +1,252 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>Lumière de Noël · 3D 粒子圣诞树</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,400;0,600;1,400;1,600&family=Noto+Serif+SC:wght@300;400;500&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="./styles/main.css" />
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "../vendor/three/three.module.min.js",
+        "three/addons/": "../vendor/three/"
+      }
+    }
+  </script>
+</head>
+<body class="intro-active">
+  <canvas id="scene-canvas" aria-label="3D 粒子圣诞树"></canvas>
+
+  <!-- 电影感暗角与聚焦柔光罩 -->
+  <div class="vignette-overlay" aria-hidden="true"></div>
+  <div id="focus-backdrop" class="focus-backdrop" aria-hidden="true"></div>
+
+  <!-- 片头 → 左上角滑动标题区 -->
+  <header id="hero-title" class="hero-title" title="点击可跳过片头或重播微光">
+    <p class="hero-eyebrow">LUMIÈRE DE NOËL · 2026</p>
+    <h1 id="display-title" class="hero-heading">Merry Christmas</h1>
+    <p id="display-greeting" class="hero-greeting">愿冬夜星辰与漫天微光，皆为你而亮</p>
+    <span class="hero-skip-hint">轻触画面唤醒圣诞树</span>
+  </header>
+
+  <!-- 右上角极简录屏 / 沉浸角标 -->
+  <div class="top-right-actions ui-chrome">
+    <button id="btn-star-wish" class="icon-pill" title="点亮树顶星瀑 (S)">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M12 2l2.4 7.2L22 12l-7.6 2.8L12 22l-2.4-7.2L2 12l7.6-2.8z"/></svg>
+      <span>洒金粉</span>
+    </button>
+    <button id="btn-orbit" class="icon-pill active" title="自动环绕运镜">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="12" cy="12" r="9"/><path d="M12 3a14 14 0 0 1 0 18M3 12h18"/></svg>
+      <span>环绕</span>
+    </button>
+    <button id="btn-clean" class="icon-pill" title="纯净录屏模式 (快捷键 H)">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>
+      <span>纯净</span>
+    </button>
+  </div>
+
+  <!-- 纯净模式下的微弱退出提示 -->
+  <button id="btn-exit-clean" class="exit-clean-pill" title="退出纯净模式 (H)">退出纯净模式 (H)</button>
+
+  <!-- 绽放后实时追踪当前即将抓取照片的 3D 锁定浮标 -->
+  <div id="target-reticle" class="target-reticle hidden" aria-hidden="true">
+    <div class="reticle-tag">
+      <span class="reticle-dot"></span>
+      <span id="reticle-index">#1</span>
+      <span id="reticle-caption">极光下的雪屋来信</span>
+    </div>
+    <div class="reticle-stem"></div>
+  </div>
+
+  <!-- 绽放态当前锁定照片提示胶囊（所见即所抓，支持鼠标与手势） -->
+  <div id="target-lock-bar" class="target-lock-bar ui-chrome hidden" aria-live="polite">
+    <img id="target-thumb" class="target-thumb" alt="" />
+    <div class="target-meta">
+      <span class="target-eyebrow" id="target-eyebrow">已锁定抓取目标 · #1 / 6</span>
+      <strong class="target-title" id="target-title">极光下的雪屋来信</strong>
+    </div>
+    <div class="target-actions">
+      <button id="btn-target-prev" class="mini-circle-btn" title="切换上一张锁定目标">&lsaquo;</button>
+      <button id="btn-target-next" class="mini-circle-btn" title="切换下一张锁定目标">&rsaquo;</button>
+      <button id="btn-target-grab" class="primary-pill compact" title="抓取当前锁定照片 (Space)">抓取此张</button>
+    </div>
+  </div>
+
+  <!-- 右下角极简正在播放曲目与快捷切歌胶囊 -->
+  <div id="now-playing-pill" class="now-playing-pill ui-chrome" aria-label="背景音乐快捷切换">
+    <span class="np-icon">♪</span>
+    <span id="np-title" class="np-title">平安夜 · Silent Night</span>
+    <button id="btn-next-song" class="np-next" title="切换下一首经典圣诞曲目">切歌</button>
+  </div>
+
+  <!-- 左下角手势摄像头骨骼小窗 -->
+  <aside id="gesture-hud" class="gesture-hud hidden">
+    <div class="gesture-preview">
+      <video id="gesture-video" autoplay playsinline muted></video>
+      <canvas id="gesture-canvas" width="240" height="180"></canvas>
+      <span id="gesture-badge" class="gesture-badge">检测中</span>
+    </div>
+    <p id="gesture-status" class="gesture-status">握拳聚合 · 张开绽放 · 捏合看照片</p>
+  </aside>
+
+  <!-- 底部主交互玻璃胶囊栏 -->
+  <nav id="dock" class="dock ui-chrome" aria-label="圣诞树主控制栏">
+    <button id="btn-scatter" class="dock-btn" data-active="false">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M12 3v4m0 10v4M3 12h4m10 0h4M5.6 5.6l2.8 2.8m7.2 7.2 2.8 2.8m0-12.8-2.8 2.8m-7.2 7.2-2.8 2.8"/></svg>
+      <span>绽放</span>
+    </button>
+    <button id="btn-music" class="dock-btn" data-active="false">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>
+      <span>音乐</span>
+      <i class="music-dot"></i>
+    </button>
+    <button id="btn-photos" class="dock-btn">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="2"/><path d="M21 15l-5-5L5 20"/></svg>
+      <span>拍立得</span>
+    </button>
+    <button id="btn-theme" class="dock-btn">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="12" cy="12" r="9"/><circle cx="9.5" cy="9.5" r="1.2" fill="currentColor"/><circle cx="14.5" cy="9.5" r="1.2" fill="currentColor"/><circle cx="15" cy="14" r="1.2" fill="currentColor"/><circle cx="9" cy="14.5" r="1.2" fill="currentColor"/></svg>
+      <span>配色</span>
+    </button>
+    <button id="btn-gesture" class="dock-btn" data-active="false">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M18 11V6a2 2 0 0 0-4 0v4m0-5a2 2 0 0 0-4 0v5m0-3a2 2 0 0 0-4 0v7a6 6 0 0 0 12 0v-3z"/></svg>
+      <span>手势</span>
+    </button>
+    <button id="btn-more" class="dock-btn">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8"/><polyline points="16 6 12 2 8 6"/><line x1="12" y1="2" x2="12" y2="15"/></svg>
+      <span>礼盒</span>
+    </button>
+  </nav>
+
+  <!-- 专属配色面板（进入时收起其他控件，居中放于树下方实时赏色） -->
+  <section id="theme-dock" class="theme-dock hidden" aria-label="配色主题工作台">
+    <div class="theme-presets" id="theme-preset-list"></div>
+    <div class="theme-divider"></div>
+    <div class="theme-custom-row">
+      <label class="color-chip"><span>树身</span><input type="color" id="color-tree" value="#cfa35c" /></label>
+      <label class="color-chip"><span>灯光</span><input type="color" id="color-light" value="#fff0c4" /></label>
+      <label class="color-chip"><span>点缀</span><input type="color" id="color-accent" value="#f5b8c8" /></label>
+      <label class="color-chip"><span>夜空</span><input type="color" id="color-sky" value="#060914" /></label>
+      <button id="btn-theme-done" class="primary-pill">完成</button>
+    </div>
+  </section>
+
+  <!-- 拍立得特写浮条 -->
+  <section id="polaroid-bar" class="polaroid-bar hidden" aria-label="拍立得卡片操作">
+    <button id="btn-card-flip" class="glass-pill">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M17 1l4 4-4 4"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/><path d="M7 23l-4-4 4-4"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/></svg>
+      <span id="flip-label">翻面看悄悄话</span>
+    </button>
+    <button id="btn-card-edit" class="glass-pill">编辑文字</button>
+    <button id="btn-card-delete" class="glass-pill danger">摘下</button>
+    <button id="btn-card-close" class="primary-pill">放下</button>
+  </section>
+
+  <!-- 拍立得编辑弹窗 -->
+  <div id="modal-edit-card" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-card">
+      <h3>编辑拍立得卡片</h3>
+      <label class="field">
+        <span>正面手写短句（最多 24 字）</span>
+        <input id="input-card-caption" type="text" maxlength="24" placeholder="写下这一刻的温柔…" />
+      </label>
+      <label class="field">
+        <span>背面悄悄话（翻面后可见，最多 180 字）</span>
+        <textarea id="input-card-back" rows="4" maxlength="180" placeholder="写给 TA 的私密祝福，支持换行…"></textarea>
+      </label>
+      <div class="modal-actions">
+        <button id="btn-edit-cancel" class="glass-pill">取消</button>
+        <button id="btn-edit-save" class="primary-pill">保存到卡片</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 拍立得管理抽屉 -->
+  <aside id="drawer-photos" class="drawer hidden" aria-label="拍立得照片与视频管理">
+    <div class="drawer-head">
+      <div>
+        <h3>树上的拍立得</h3>
+        <p class="drawer-sub">支持照片与短视频（最多 24 张），点击卡片可查看并翻面写悄悄话</p>
+      </div>
+      <button class="close-x" data-close="drawer-photos" aria-label="关闭">&times;</button>
+    </div>
+    <div class="drawer-body">
+      <label class="upload-zone" for="input-media-files">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+        <span>点击添加照片或短视频</span>
+        <small>支持 JPG / PNG / WebP / MP4 / WebM</small>
+        <input id="input-media-files" type="file" accept="image/*,video/*" multiple hidden />
+      </label>
+      <div id="photo-list" class="photo-list"></div>
+      <div class="drawer-footer-row">
+        <button id="btn-restore-demos" class="text-btn">恢复默认 6 张冬日明信片</button>
+      </div>
+    </div>
+  </aside>
+
+  <!-- 礼盒与设置抽屉（祝福语、音乐、分享链接、离线单文件） -->
+  <aside id="drawer-more" class="drawer hidden" aria-label="圣诞礼盒与设置">
+    <div class="drawer-head">
+      <div>
+        <h3>定制与分享礼盒</h3>
+        <p class="drawer-sub">定制专属祝福、配乐，并将整棵圣诞树打包送给别人</p>
+      </div>
+      <button class="close-x" data-close="drawer-more" aria-label="关闭">&times;</button>
+    </div>
+    <div class="drawer-body">
+      <section class="panel-group">
+        <h4>标题与祝福语</h4>
+        <label class="field">
+          <span>主标题</span>
+          <input id="input-title" type="text" maxlength="28" value="Merry Christmas" />
+        </label>
+        <label class="field">
+          <span>祝福语（显示于片头与标题下方）</span>
+          <input id="input-greeting" type="text" maxlength="40" value="愿冬夜星辰与漫天微光，皆为你而亮" />
+        </label>
+        <button id="btn-replay-intro" class="glass-pill full-w">重播电影感片头</button>
+      </section>
+
+      <section class="panel-group">
+        <h4>经典圣诞原声与背景音乐</h4>
+        <div class="song-chips" id="song-chips"></div>
+        <div class="music-upload-row">
+          <label class="glass-pill upload-btn" for="input-music-file">
+            上传自己的音乐 (MP3/WAV)
+            <input id="input-music-file" type="file" accept="audio/*" hidden />
+          </label>
+          <button id="btn-clear-music" class="text-btn hidden">恢复内置曲库</button>
+        </div>
+        <p id="current-track-label" class="hint-text">当前曲目：平安夜 · Silent Night</p>
+        <p class="hint-text music-credit">内置经典圣诞音频采用 CC-BY 4.0 授权实录（Kevin MacLeod · incompetech.com）</p>
+      </section>
+
+      <section class="panel-group">
+        <h4>把整棵圣诞树送给 TA</h4>
+        <div class="share-cards">
+          <button id="btn-export-offline" class="share-action-card">
+            <strong>导出离线单文件 HTML</strong>
+            <span>将照片、视频、文字、配色与音乐全打包进一个 HTML，无需服务器，对方双击即开</span>
+          </button>
+          <button id="btn-share-link" class="share-action-card accent">
+            <strong>生成在线分享链接</strong>
+            <span>上传至分享服务并生成短链接（30 天有效，最大 30 MB），对方点开即赏</span>
+          </button>
+        </div>
+        <div id="share-result-box" class="share-result hidden">
+          <input id="share-result-url" type="text" readonly />
+          <button id="btn-copy-link" class="primary-pill">复制</button>
+        </div>
+      </section>
+    </div>
+  </aside>
+
+  <!-- 轻提示 Toast -->
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+  <script type="module" src="./js/app.js"></script>
+</body>
+</html>

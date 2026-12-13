@@ -1,0 +1,7 @@
+name = "xmas-lumiere"
+pages_build_output_dir = "public"
+compatibility_date = "2026-01-01"
+
+[[r2_buckets]]
+binding = "XMAS_GIFTS"
+bucket_name = "xmas-gifts"
