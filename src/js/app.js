@@ -1,4 +1,4 @@
-import { XmasScene } from './scene.js';
+import { XmasScene, FORMATIONS } from './scene.js';
 import { PolaroidManager, DEFAULT_POLAROIDS } from './polaroids.js';
 import { XmasAudioEngine, SONGS, SONG_ORDER } from './audio.js';
 import { GestureController } from './gestures.js';
@@ -29,12 +29,15 @@ class XmasApp {
     this.settings = loadSettings();
     this.isGiftViewer = false;
     this.giftAutoMusic = false;
-    this.introFinished = false;
-    this.introTimer = null;
+    this.waitingForCurtain = true;
+    this.introFinished = true;
+    this._introStartedAt = 0;
     this.toastTimer = null;
     this.editingCardId = null;
     this._lastTargetHudId = null;
     this._lastTargetVisible = false;
+    this.formationPopoverOpen = false;
+    this._lastGestureFireworkAt = 0;
 
     this.audio = new XmasAudioEngine();
     this._init().catch((err) => {
@@ -44,7 +47,6 @@ class XmasApp {
   }
 
   async _init() {
-    // 1. 检查是否通过分享链接或离线礼盒打开
     let incomingItems = null;
     let incomingTrack = null;
     try {
@@ -60,16 +62,15 @@ class XmasApp {
       this.toast(err.message || '读取礼盒失败，已展示默认圣诞树');
     }
 
-    // 2. 计算初始配色并同步 UI 变量
     const initPalette = this._resolvePalette();
     applyPaletteToCSS(initPalette);
     this._syncTitleDOM();
 
-    // 3. 启动 Three.js 极致光影引擎
     this.xmasScene = new XmasScene($('scene-canvas'), initPalette, {
       onStarClick: () => {
         this.audio.playStarChime();
-        this.toast('星瀑倾泻，愿你所愿皆成真 ✨');
+        this.audio.playWishingStar();
+        this.toast('星冠星瀑与许愿流星已点亮，愿你所愿皆成真 ✨');
       },
       onPolaroidClick: (id) => {
         this._handlePolaroidClick(id);
@@ -81,13 +82,35 @@ class XmasApp {
         if (this.polaroids.focusedId) {
           this._closeFocusedCard();
         }
+        if (this.formationPopoverOpen) {
+          this._toggleFormationPopover(false);
+        }
       },
       onPointerMove: (nx, ny) => {
         if (this.polaroids) this.polaroids.setPointerTilt(nx, ny);
       },
+      onFireworkBurst: (intensity) => {
+        this.audio.playFireworkSound(intensity);
+      },
+      onWishingStar: () => {
+        this.audio.playWishingStar();
+      },
+      onFormationAutoChange: (mode) => {
+        this._syncFormationUI(mode);
+        this.audio.playMorphChime(mode);
+        const info = FORMATIONS.find((f) => f.id === mode);
+        if (info) this.toast(`童话盛典 · 变幻为「${info.name}」✨`);
+      },
+      onAutoQualityFallback: () => {
+        this._syncQualityUI('smooth');
+        this.toast('已自动切换至流畅画质以保持丝滑帧率');
+      },
     });
 
-    // 4. 初始化拍立得画廊
+    if (this.settings.qualityMode === 'smooth') {
+      this.xmasScene.setQualityMode('smooth');
+    }
+
     this.polaroids = new PolaroidManager(this.xmasScene);
     if (incomingItems && incomingItems.length > 0) {
       await this.polaroids.loadItems(incomingItems);
@@ -100,7 +123,6 @@ class XmasApp {
       }
     }
 
-    // 5. 初始化音频曲目
     this.audio.setSong(this.settings.songId || 'silentNight');
     if (incomingTrack && incomingTrack.blob) {
       this.audio.setCustomTrack(incomingTrack.blob, incomingTrack.name);
@@ -111,7 +133,6 @@ class XmasApp {
       }
     }
 
-    // 6. 初始化手势控制器
     this.gestures = new GestureController({
       videoEl: $('gesture-video'),
       canvasEl: $('gesture-canvas'),
@@ -129,18 +150,16 @@ class XmasApp {
       onGesture: (g) => this._handleGesture(g),
     });
 
-    // 7. 构建 UI 并绑定事件
     this._renderThemePresets();
     this._renderSongChips();
     this._renderPhotoList();
     this._syncSettingsUI();
+    this._syncFormationUI('tree');
+    this._syncQualityUI(this.xmasScene.qualityMode);
     this._bindUI();
 
-    // 8. 启动渲染主循环
+    this._showCurtain();
     this._startLoop();
-
-    // 9. 播放电影感片头演出
-    this._playIntro();
   }
 
   _resolvePalette() {
@@ -151,8 +170,14 @@ class XmasApp {
   }
 
   _syncTitleDOM() {
-    $('display-title').textContent = this.settings.title || 'Merry Christmas';
-    $('display-greeting').textContent = this.settings.greeting || '';
+    const titleText = this.settings.title || 'Merry Christmas';
+    const greetText = this.settings.greeting || '';
+    $('display-title').textContent = titleText;
+    $('display-greeting').textContent = greetText;
+    const ct = $('curtain-title');
+    const cg = $('curtain-greeting');
+    if (ct) ct.textContent = titleText;
+    if (cg) cg.textContent = greetText || '愿今夜星芒坠入冰湖，为你点亮冬日奇迹';
   }
 
   _syncSettingsUI() {
@@ -182,34 +207,144 @@ class XmasApp {
     });
   }
 
+  _syncFormationUI(mode) {
+    const info = FORMATIONS.find((f) => f.id === mode) || FORMATIONS[0];
+    const btn = $('btn-morph');
+    btn.dataset.active = String(mode !== 'tree' || this.formationPopoverOpen);
+    btn.querySelector('span').textContent = mode === 'tree' ? '变幻' : info.short;
+    document.querySelectorAll('.formation-chip').forEach((el) => {
+      el.classList.toggle('active', el.dataset.formation === mode);
+    });
+  }
+
+  _toggleFormationPopover(force) {
+    const next = typeof force === 'boolean' ? force : !this.formationPopoverOpen;
+    this.formationPopoverOpen = next;
+    $('formation-popover').classList.toggle('hidden', !next);
+    this._syncFormationUI(this.xmasScene.formation);
+  }
+
+  _switchFormation(mode, silent = false) {
+    if (this.polaroids.focusedId) this._closeFocusedCard();
+    this.xmasScene.setFormation(mode);
+    this._syncFormationUI(mode);
+    if (!silent) {
+      if (mode === 'galaxy' || mode === 'tree') {
+        this.audio.playScatterSwoosh(mode === 'galaxy');
+      } else {
+        this.audio.playMorphChime(mode);
+      }
+      const info = FORMATIONS.find((f) => f.id === mode);
+      if (info) this.toast(`已切换至「${info.name}」形态 ✨`);
+    }
+  }
+
+  _syncQualityUI(mode) {
+    document.querySelectorAll('.quality-btn').forEach((b) => {
+      b.classList.toggle('active', b.dataset.quality === mode);
+    });
+  }
+
+  _showCurtain() {
+    this.waitingForCurtain = true;
+    this.introFinished = true;
+    document.body.classList.add('curtain-active');
+    document.body.classList.remove('intro-active', 'intro-cinema', 'intro-crowned');
+    const overlay = $('curtain-overlay');
+    if (overlay) {
+      overlay.classList.remove('hidden', 'leaving');
+    }
+    this.xmasScene.prepareCurtainIdle();
+  }
+
+  _beginFromCurtain() {
+    if (!this.waitingForCurtain) return;
+    this.waitingForCurtain = false;
+    this._introStartedAt = performance.now();
+
+    // 在用户点击手势内同步解锁 WebAudio 与背景乐（前三幕压低至耳语音量以凸显电影水花拟音，第四幕加冕时华丽推满！）
+    this.audio.unlock();
+    this.audio.play().then(() => {
+      this.audio.setMusicDucking(0.18, 0.12);
+      this._syncMusicUI();
+    }).catch(() => {});
+
+    document.body.classList.remove('curtain-active');
+    const overlay = $('curtain-overlay');
+    if (overlay) {
+      overlay.classList.add('leaving');
+      setTimeout(() => {
+        if (!this.waitingForCurtain) overlay.classList.add('hidden');
+      }, 740);
+    }
+
+    this._playIntro();
+  }
+
   _playIntro() {
+    this.waitingForCurtain = false;
     this.introFinished = false;
-    clearTimeout(this.introTimer);
+    this._introStartedAt = performance.now();
+    this.xmasScene.setShowMode(false);
+    $('btn-show').dataset.active = 'false';
+    this._toggleFormationPopover(false);
+    document.body.classList.remove('curtain-active', 'intro-crowned');
+    document.body.classList.add('intro-active', 'intro-cinema');
+    const overlay = $('curtain-overlay');
+    if (overlay) overlay.classList.add('hidden');
 
-    document.body.classList.add('intro-active');
-    this.xmasScene.setScatter(false);
-    this.xmasScene.setWake(0.12);
-    this.xmasScene.camera.position.set(0, 1.55, 17.2);
-    this.xmasScene.controls.target.set(0, 0.5, 0);
+    if (this.audio.isPlaying) {
+      this.audio.setMusicDucking(0.20, 0.45);
+    }
 
-    // 2.65 秒后自动优雅推进并自上而下点亮圣诞树
-    this.introTimer = setTimeout(() => {
-      this._finishIntro(false);
-    }, 2650);
+    const stageEl = $('hero-stage-caption');
+    const stageTexts = {
+      1: '第一幕 · 星芒自月穹坠落',
+      2: '第二幕 · 轻点冰湖 · 涟漪生花',
+      3: '第三幕 · 螺旋织梦 · 圣树初生',
+      4: '第四幕 · 星冠加冕 · 愿今夜奇迹降临',
+    };
+    if (stageEl) stageEl.textContent = stageTexts[1];
+
+    this.xmasScene.startDisneyIntro({
+      onStage: (stage) => {
+        if (stageEl && stageTexts[stage]) stageEl.textContent = stageTexts[stage];
+      },
+      onPlungeStart: () => {
+        this.audio.playFallingStarSwoosh();
+      },
+      onWaterRipple: (hitIndex) => {
+        this.audio.playWaterRipple(hitIndex);
+      },
+      onMandalaWake: () => {
+        this.audio.playWaterRipple(3);
+      },
+      onSpiralStart: () => {
+        this.audio.playSpiralArpeggio();
+      },
+      onCrown: () => {
+        document.body.classList.remove('intro-cinema');
+        document.body.classList.add('intro-crowned');
+        if (stageEl) stageEl.textContent = stageTexts[4];
+        this.audio.playStarChime();
+        this.audio.setMusicDucking(0.78, 1.35);
+      },
+      onComplete: () => {
+        this._finishIntro(false);
+      },
+    });
   }
 
   _finishIntro(fromUserTap = false) {
     if (this.introFinished) return;
     this.introFinished = true;
-    clearTimeout(this.introTimer);
-
-    document.body.classList.remove('intro-active');
-    this.xmasScene.setWake(1.0);
-    this.xmasScene.flyCameraTo([0, 0.72, 13.8], [0, 0.35, 0]);
-    this.xmasScene.triggerStarShower();
+    document.body.classList.remove('intro-active', 'intro-cinema', 'intro-crowned');
+    this.audio.setMusicDucking(0.78, 0.55);
 
     if (fromUserTap) {
+      this.xmasScene.skipDisneyIntro();
       this.audio.playStarChime();
+      this.audio.playWishingStar();
       if (this.giftAutoMusic && !this.audio.isPlaying) {
         this.audio.play().then(() => this._syncMusicUI()).catch(() => {});
       }
@@ -219,8 +354,10 @@ class XmasApp {
   _startLoop() {
     const tick = () => {
       requestAnimationFrame(tick);
-      const energy = this.audio.getBeatEnergy();
-      this.xmasScene.setBeat(energy);
+      const prevDt = this.xmasScene.lastDt || (1 / 60);
+      const energy = this.audio.getBeatEnergy(prevDt);
+      this.xmasScene.setBeat(energy, prevDt);
+
       this.xmasScene.renderFrame((dt, elapsed) => {
         this.polaroids.update(dt, elapsed);
         this._syncTargetHud();
@@ -229,9 +366,6 @@ class XmasApp {
     tick();
   }
 
-  /**
-   * 实时同步“当前锁定抓取照片”的 3D 追踪浮标与底部目标提示胶囊
-   */
   _syncTargetHud() {
     const state = this.polaroids.getTargetHudState();
     const reticle = $('target-reticle');
@@ -274,8 +408,8 @@ class XmasApp {
       this._finishIntro(true);
       return;
     }
+    this._toggleFormationPopover(false);
     if (this.polaroids.focusedId === id) {
-      // 已聚焦时再点卡片本身，直接优雅翻面看背面悄悄话！
       const flipped = this.polaroids.toggleFlip();
       this.audio.playCardSound('flip');
       $('flip-label').textContent = flipped ? '翻回正面照片' : '翻面看悄悄话';
@@ -298,21 +432,35 @@ class XmasApp {
   }
 
   _handleGesture(g) {
-    const names = { fist: '握拳 · 聚合', open: '张开 · 绽放', pinch: '捏合 · 拿照片', neutral: '识别中' };
+    const names = {
+      fist: '✊ 握拳 · 皇家圣树',
+      victory: '✌️ 剪刀手 · 童话城堡',
+      open: '🖐 五指张开 · 星河绽放',
+      horns: '🤘 摇滚手势 · 星穹圣冠',
+      point: '☝️ 单指施法 · 绽放烟花',
+      pinch: '👌 捏合 · 抓取照片',
+      neutral: '识别中',
+    };
     $('gesture-badge').textContent = names[g] || '识别中';
+    document.querySelectorAll('.gesture-legend-item').forEach((el) => {
+      el.classList.toggle('active', el.dataset.gesture === g);
+    });
 
     if (g === 'fist') {
-      if (this.polaroids.focusedId) this._closeFocusedCard();
-      this.xmasScene.setScatter(false);
-      $('btn-scatter').dataset.active = 'false';
-      $('btn-scatter').querySelector('span').textContent = '绽放';
-      this.audio.playScatterSwoosh(false);
+      this._switchFormation('tree');
+    } else if (g === 'victory') {
+      this._switchFormation('castle');
     } else if (g === 'open') {
-      if (this.polaroids.focusedId) this._closeFocusedCard();
-      this.xmasScene.setScatter(true);
-      $('btn-scatter').dataset.active = 'true';
-      $('btn-scatter').querySelector('span').textContent = '聚合';
-      this.audio.playScatterSwoosh(true);
+      this._switchFormation('galaxy');
+    } else if (g === 'horns') {
+      this._switchFormation('carousel');
+    } else if (g === 'point') {
+      const now = performance.now();
+      if (now - this._lastGestureFireworkAt > 1600) {
+        this._lastGestureFireworkAt = now;
+        this.xmasScene.launchFireworkSalvo(3);
+        this.toast('单指施法 · 童话烟花绽放 🎆');
+      }
     } else if (g === 'pinch') {
       if (!this.polaroids.focusedId) {
         const picked = this.polaroids.focusTargeted();
@@ -435,14 +583,25 @@ class XmasApp {
   }
 
   _enterThemeMode(enter) {
+    if (enter) this._toggleFormationPopover(false);
     document.body.classList.toggle('theme-mode', enter);
     $('theme-dock').classList.toggle('hidden', !enter);
   }
 
   _bindUI() {
-    // 片头任意点按跳过（且解锁礼盒音频）
-    const skipHandler = () => {
+    const startBtn = $('btn-start-fairytale');
+    if (startBtn) {
+      startBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        this._beginFromCurtain();
+      });
+    }
+
+    const skipHandler = (e) => {
+      if (this.waitingForCurtain) return;
+      if (e && e.target && e.target.closest && e.target.closest('#curtain-overlay')) return;
       if (!this.introFinished) {
+        if (performance.now() - this._introStartedAt < 650) return;
         this._finishIntro(true);
       } else if (this.giftAutoMusic && !this.audio.isPlaying) {
         this.giftAutoMusic = false;
@@ -451,16 +610,41 @@ class XmasApp {
     };
     window.addEventListener('pointerdown', skipHandler, { passive: true });
 
-    // 主栏：绽放/聚合
-    $('btn-scatter').addEventListener('click', () => {
-      const scattered = this.xmasScene.toggleScatter();
-      $('btn-scatter').dataset.active = String(scattered);
-      $('btn-scatter').querySelector('span').textContent = scattered ? '聚合' : '绽放';
-      this.audio.playScatterSwoosh(scattered);
+    // 主栏：变幻形态选择胶囊
+    $('btn-morph').addEventListener('click', (e) => {
+      e.stopPropagation();
+      this._closeDrawers();
+      this._toggleFormationPopover();
+    });
+
+    document.querySelectorAll('.formation-chip').forEach((chip) => {
+      chip.addEventListener('click', (e) => {
+        e.stopPropagation();
+        this._switchFormation(chip.dataset.formation);
+        this._toggleFormationPopover(false);
+      });
+    });
+
+    // 主栏：迪士尼童话盛典巡演模式
+    $('btn-show').addEventListener('click', async () => {
+      this._toggleFormationPopover(false);
+      const next = !this.xmasScene.showMode;
+      this.xmasScene.setShowMode(next);
+      $('btn-show').dataset.active = String(next);
+      if (next) {
+        if (!this.audio.isPlaying) {
+          await this.audio.play().catch(() => {});
+          this._syncMusicUI();
+        }
+        this.toast('迪士尼童话盛典已开启 · 自动烟花与四态巡演 ✨');
+      } else {
+        this.toast('已暂停童话盛典巡演');
+      }
     });
 
     // 主栏：音乐
     $('btn-music').addEventListener('click', async () => {
+      this._toggleFormationPopover(false);
       const playing = await this.audio.toggle();
       this._syncMusicUI();
       this.toast(playing ? `正在播放：${this.audio.getTrackLabel()}` : '已暂停音乐');
@@ -468,6 +652,7 @@ class XmasApp {
 
     // 主栏：拍立得抽屉
     $('btn-photos').addEventListener('click', () => {
+      this._toggleFormationPopover(false);
       const target = $('drawer-photos');
       const open = target.classList.contains('hidden');
       this._closeDrawers();
@@ -484,7 +669,6 @@ class XmasApp {
     });
     $('btn-theme-done').addEventListener('click', () => this._enterThemeMode(false));
 
-    // 自定义 4 主色实时派生
     const onCustomColor = () => {
       const custom = {
         tree: $('color-tree').value,
@@ -503,36 +687,41 @@ class XmasApp {
       $(id).addEventListener('input', onCustomColor);
     });
 
-    // 主栏：摄像头手势
+    // 主栏：摄像头手势（支持加载中再次点击取消，避免 HUD 卡死）
     $('btn-gesture').addEventListener('click', async () => {
-      if (this.gestures.active) {
+      this._toggleFormationPopover(false);
+      if (this.gestures.active || this.gestures.loading) {
+        const wasLoading = this.gestures.loading && !this.gestures.active;
         this.gestures.stop();
         this.polaroids.setGestureActive(false);
         $('gesture-hud').classList.add('hidden');
+        $('gesture-badge').textContent = '检测中';
+        document.querySelectorAll('.gesture-legend-item').forEach((el) => el.classList.remove('active'));
         $('btn-gesture').dataset.active = 'false';
-        this.toast('已关闭手势识别');
+        this.toast(wasLoading ? '已取消手势启动' : '已关闭手势识别');
         return;
       }
       $('gesture-hud').classList.remove('hidden');
+      $('gesture-badge').textContent = '启动中';
       $('btn-gesture').dataset.active = 'true';
       try {
-        await this.gestures.start();
+        const started = await this.gestures.start();
+        if (!started || !this.gestures.active) return;
+        $('gesture-badge').textContent = '检测中';
         this.polaroids.setGestureActive(true);
       } catch (err) {
         this.polaroids.setGestureActive(false);
         $('gesture-hud').classList.add('hidden');
+        $('gesture-badge').textContent = '检测中';
         $('btn-gesture').dataset.active = 'false';
-        this.toast('无法启动手势：' + (err.message || '请确认已授予摄像头权限并联网加载模型'));
+        const reason = (err && err.message) ? err.message : '请确认已授予摄像头权限并联网加载模型';
+        this.toast('无法启动手势：' + reason, 6200);
       }
     });
 
-    // 绽放目标锁定胶囊控制（上一张 / 下一张 / 抓取此张）
-    $('btn-target-prev').addEventListener('click', () => {
-      this.polaroids.cycleTarget(-1);
-    });
-    $('btn-target-next').addEventListener('click', () => {
-      this.polaroids.cycleTarget(1);
-    });
+    // 绽放目标锁定胶囊控制
+    $('btn-target-prev').addEventListener('click', () => this.polaroids.cycleTarget(-1));
+    $('btn-target-next').addEventListener('click', () => this.polaroids.cycleTarget(1));
     $('btn-target-grab').addEventListener('click', () => {
       const picked = this.polaroids.focusTargeted();
       if (!picked) return;
@@ -556,20 +745,37 @@ class XmasApp {
 
     // 主栏：礼盒抽屉
     $('btn-more').addEventListener('click', () => {
+      this._toggleFormationPopover(false);
       const target = $('drawer-more');
       const open = target.classList.contains('hidden');
       this._closeDrawers();
       if (open) target.classList.remove('hidden');
     });
 
-    // 关闭抽屉按钮
+    // 画质档位切换
+    document.querySelectorAll('.quality-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const mode = btn.dataset.quality;
+        this.xmasScene.setQualityMode(mode);
+        this.settings.qualityMode = mode;
+        if (!this.isGiftViewer) saveSettings({ qualityMode: mode });
+        this._syncQualityUI(mode);
+        this.toast(mode === 'ultra' ? '已开启臻享冰镜倒影画质 ✨' : '已切换为流畅节能画质');
+      });
+    });
+
     document.querySelectorAll('[data-close]').forEach((btn) => {
       btn.addEventListener('click', () => $(btn.dataset.close).classList.add('hidden'));
     });
 
-    // 右上角：洒金粉 / 自动环绕 / 纯净模式
+    // 右上角：烟花 / 洒金粉 / 环绕 / 纯净
+    $('btn-firework').addEventListener('click', () => {
+      this.xmasScene.launchFireworkSalvo(3);
+      this.toast('童话烟花升空绽放 🎆');
+    });
     $('btn-star-wish').addEventListener('click', () => {
       this.xmasScene.triggerStarShower();
+      this.xmasScene.triggerWishingArc();
       this.audio.playStarChime();
     });
     $('btn-orbit').addEventListener('click', () => {
@@ -581,6 +787,7 @@ class XmasApp {
     });
     $('btn-clean').addEventListener('click', () => {
       this._closeDrawers();
+      this._toggleFormationPopover(false);
       document.body.classList.add('clean-mode');
       this.toast('已进入纯净录屏模式，按 H 恢复界面');
     });
@@ -608,7 +815,6 @@ class XmasApp {
     });
     $('btn-card-close').addEventListener('click', () => this._closeFocusedCard());
 
-    // 编辑文字弹窗
     $('btn-edit-cancel').addEventListener('click', () => $('modal-edit-card').classList.add('hidden'));
     $('btn-edit-save').addEventListener('click', async () => {
       const id = this.editingCardId;
@@ -617,21 +823,17 @@ class XmasApp {
       const back = $('input-card-back').value.trim();
       this.polaroids.updateItemText(id, cap, back);
       const item = this.polaroids.getItems().find((x) => x.id === id);
-      if (item && !this.isGiftViewer) {
-        await savePhotoItem(item);
-      }
+      if (item && !this.isGiftViewer) await savePhotoItem(item);
       this._renderPhotoList();
       $('modal-edit-card').classList.add('hidden');
       this.toast('已更新卡片手写文字');
     });
 
-    // 上传照片与视频
     $('input-media-files').addEventListener('change', async (e) => {
       const files = Array.from(e.target.files || []);
       e.target.value = '';
       if (files.length === 0) return;
 
-      // 如果当前全是默认演示明信片，首次上传时先保留或按序追加（不超过 24 张）
       let added = 0;
       const today = new Date();
       const dateStr = `${today.getFullYear()}.${String(today.getMonth() + 1).padStart(2, '0')}.${String(today.getDate()).padStart(2, '0')}`;
@@ -661,7 +863,6 @@ class XmasApp {
       }
     });
 
-    // 恢复默认 6 张明信片
     $('btn-restore-demos').addEventListener('click', async () => {
       if (!this.isGiftViewer) await clearSavedPhotos();
       await this.polaroids.loadItems(DEFAULT_POLAROIDS.map((d, i) => ({ ...d, order: i })));
@@ -669,7 +870,6 @@ class XmasApp {
       this.toast('已恢复默认 6 张冬日明信片');
     });
 
-    // 标题与祝福语实时修改
     $('input-title').addEventListener('input', (e) => {
       this.settings.title = e.target.value;
       this._syncTitleDOM();
@@ -680,12 +880,13 @@ class XmasApp {
       this._syncTitleDOM();
       if (!this.isGiftViewer) saveSettings({ greeting: this.settings.greeting });
     });
-    $('btn-replay-intro').addEventListener('click', () => {
+    $('btn-replay-intro').addEventListener('click', (e) => {
+      e.stopPropagation();
       this._closeDrawers();
+      this.audio.unlock();
       this._playIntro();
     });
 
-    // 上传自定义音乐
     $('input-music-file').addEventListener('change', async (e) => {
       const file = e.target.files && e.target.files[0];
       e.target.value = '';
@@ -704,7 +905,6 @@ class XmasApp {
       this.toast('已恢复内置八音盒曲目');
     });
 
-    // 导出离线单文件 HTML
     $('btn-export-offline').addEventListener('click', async () => {
       this.toast('正在打包离线圣诞礼盒…');
       try {
@@ -720,7 +920,6 @@ class XmasApp {
       }
     });
 
-    // 生成在线分享链接
     $('btn-share-link').addEventListener('click', async () => {
       this.toast('正在上传礼盒生成链接…');
       try {
@@ -756,9 +955,16 @@ class XmasApp {
       }
     });
 
-    // 快捷键：Esc 退出配色/聚焦/抽屉，H 切换纯净模式，S 洒金粉，Space 绽放/聚合
+    // 快捷键：1-4 切形态、Space 圣树↔星河、F 烟花、S 洒金粉+许愿星、M 盛典、H 纯净、Esc 退出
     window.addEventListener('keydown', (e) => {
       if (['INPUT', 'TEXTAREA'].includes(document.activeElement.tagName)) return;
+      if (this.waitingForCurtain) {
+        if (e.key === 'Enter' || e.code === 'Space') {
+          e.preventDefault();
+          this._beginFromCurtain();
+        }
+        return;
+      }
       if (e.key === 'Escape') {
         if (!$('modal-edit-card').classList.contains('hidden')) {
           $('modal-edit-card').classList.add('hidden');
@@ -766,20 +972,43 @@ class XmasApp {
           this._enterThemeMode(false);
         } else if (this.polaroids.focusedId) {
           this._closeFocusedCard();
+        } else if (this.formationPopoverOpen) {
+          this._toggleFormationPopover(false);
         } else if (document.body.classList.contains('clean-mode')) {
           document.body.classList.remove('clean-mode');
         } else {
           this._closeDrawers();
         }
+      } else if (e.key === '1') {
+        this._switchFormation('tree');
+      } else if (e.key === '2') {
+        this._switchFormation('castle');
+      } else if (e.key === '3') {
+        this._switchFormation('galaxy');
+      } else if (e.key === '4') {
+        this._switchFormation('carousel');
       } else if (e.key === 'h' || e.key === 'H') {
         const clean = document.body.classList.toggle('clean-mode');
-        if (clean) this._closeDrawers();
+        if (clean) {
+          this._closeDrawers();
+          this._toggleFormationPopover(false);
+        }
+      } else if (e.key === 'f' || e.key === 'F') {
+        this.xmasScene.launchFireworkSalvo(3);
+        this.toast('童话烟花升空绽放 🎆');
+      } else if (e.key === 't' || e.key === 'T') {
+        const open = !document.body.classList.contains('theme-mode');
+        this._closeDrawers();
+        this._enterThemeMode(open);
+      } else if (e.key === 'm' || e.key === 'M') {
+        $('btn-show').click();
       } else if (e.key === 's' || e.key === 'S') {
         this.xmasScene.triggerStarShower();
+        this.xmasScene.triggerWishingArc();
         this.audio.playStarChime();
       } else if (e.code === 'Space') {
         e.preventDefault();
-        $('btn-scatter').click();
+        this._switchFormation(this.xmasScene.formation === 'galaxy' ? 'tree' : 'galaxy');
       } else if (e.key === 'Enter' && this.xmasScene.scatter > 0.25 && !this.polaroids.focusedId) {
         $('btn-target-grab').click();
       } else if (e.key === 'ArrowLeft' && this.xmasScene.scatter > 0.25 && !this.polaroids.focusedId) {
@@ -794,12 +1023,12 @@ class XmasApp {
     return String(str).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   }
 
-  toast(msg) {
+  toast(msg, duration = 3200) {
     const el = $('toast');
     el.textContent = msg;
     el.classList.add('show');
     clearTimeout(this.toastTimer);
-    this.toastTimer = setTimeout(() => el.classList.remove('show'), 3000);
+    this.toastTimer = setTimeout(() => el.classList.remove('show'), duration);
   }
 }
 

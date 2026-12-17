@@ -873,14 +873,17 @@ body.clean-mode:hover .exit-clean-pill {
   left: 50%;
   transform: translate(-50%, -18px);
   z-index: 50;
-  padding: 9px 18px;
-  border-radius: 999px;
+  padding: 10px 18px;
+  max-width: min(90vw, 560px);
+  border-radius: 18px;
   border: 1px solid rgba(255, 240, 200, 0.25);
-  background: rgba(12, 16, 28, 0.85);
+  background: rgba(12, 16, 28, 0.88);
   backdrop-filter: blur(16px);
   color: var(--accent-soft);
   font-size: 13px;
-  letter-spacing: 0.04em;
+  line-height: 1.45;
+  text-align: center;
+  letter-spacing: 0.03em;
   opacity: 0;
   pointer-events: none;
   transition: opacity 0.3s ease, transform 0.3s ease;
@@ -1146,5 +1149,341 @@ body.polaroid-focused .target-reticle {
     bottom: calc(max(18px, env(safe-area-inset-bottom)) + 74px);
     padding: 6px 8px;
     gap: 8px;
+  }
+}
+
+
+/* ==================== 迪士尼童话升级版扩展样式 ==================== */
+.theme-presets {
+  grid-template-columns: repeat(4, minmax(0, 1fr)) !important;
+}
+
+.formation-popover {
+  position: fixed;
+  left: 50%;
+  bottom: calc(max(22px, env(safe-area-inset-bottom)) + 64px);
+  transform: translateX(-50%);
+  z-index: 19;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 238, 194, 0.34);
+  background: rgba(9, 13, 26, 0.80);
+  backdrop-filter: blur(22px);
+  -webkit-backdrop-filter: blur(22px);
+  box-shadow: 0 18px 46px rgba(0, 0, 0, 0.56), 0 0 28px rgba(242, 211, 152, 0.14);
+  transition: opacity 0.25s ease, transform 0.25s ease;
+}
+
+.formation-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 14px;
+  border-radius: 999px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-dim);
+  font-size: 12.5px;
+  letter-spacing: 0.04em;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: all 0.22s ease;
+}
+
+.formation-chip:hover {
+  color: var(--text-main);
+  background: rgba(255, 255, 255, 0.09);
+}
+
+.formation-chip.active {
+  color: #16120c;
+  font-weight: 600;
+  background: linear-gradient(135deg, var(--accent-soft), var(--accent));
+  box-shadow: 0 4px 16px rgba(242, 211, 152, 0.34);
+}
+
+.show-dot {
+  display: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+  animation: music-beat 0.95s ease-in-out infinite;
+}
+
+.dock-btn[data-active='true'] .show-dot {
+  display: inline-block;
+}
+
+.quality-switch {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.quality-btn {
+  padding: 9px 12px;
+  border-radius: 12px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--text-dim);
+  font-size: 12.5px;
+  cursor: pointer;
+  transition: all 0.22s ease;
+  text-align: center;
+}
+
+.quality-btn.active {
+  border-color: var(--accent);
+  color: var(--accent-soft);
+  background: rgba(242, 211, 152, 0.14);
+}
+
+.hero-stage-caption {
+  display: inline-block;
+  margin-top: 10px;
+  padding: 5px 16px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 236, 186, 0.24);
+  background: rgba(5, 9, 22, 0.52);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  font-family: var(--font-serif);
+  font-size: 12.5px;
+  letter-spacing: 0.20em;
+  color: var(--accent-soft);
+  opacity: 0;
+  transition: opacity 0.55s ease;
+  pointer-events: none;
+}
+
+/* 序幕一至三幕：仅在画面最底端呈现精致电影玻璃幕标，绝不遮挡坠星、水波、礼盒与织树 */
+body.intro-active.intro-cinema .hero-title {
+  left: 50% !important;
+  top: auto !important;
+  bottom: 24px !important;
+  transform: translateX(-50%) scale(1) !important;
+  text-align: center !important;
+}
+
+body.intro-active.intro-cinema .hero-eyebrow,
+body.intro-active.intro-cinema .hero-heading,
+body.intro-active.intro-cinema .hero-greeting {
+  opacity: 0 !important;
+  max-height: 0 !important;
+  margin: 0 !important;
+  overflow: hidden !important;
+  pointer-events: none;
+}
+
+/* 序幕第四幕加冕瞬间：主标题在左上星穹华丽浮现，与居中星冠、体积神光零重叠 */
+body.intro-active.intro-crowned .hero-title {
+  left: 38px !important;
+  top: 34px !important;
+  bottom: auto !important;
+  transform: scale(1.10) !important;
+  text-align: left !important;
+  text-shadow: 0 6px 28px rgba(2, 5, 16, 0.90);
+}
+
+body.intro-active.intro-crowned .hero-eyebrow,
+body.intro-active.intro-crowned .hero-heading,
+body.intro-active.intro-crowned .hero-greeting {
+  opacity: 1 !important;
+  max-height: 160px !important;
+  transition: opacity 0.95s ease, transform 1.05s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+body.intro-active .hero-stage-caption {
+  opacity: 0.95;
+  text-shadow: 0 2px 14px rgba(2, 5, 16, 0.95);
+}
+
+body.intro-active .hero-skip-hint {
+  display: block;
+  margin-top: 6px;
+}
+
+body.theme-mode .formation-popover,
+body.polaroid-focused .formation-popover,
+body.clean-mode .formation-popover,
+body.curtain-active .formation-popover {
+  opacity: 0;
+  pointer-events: none;
+}
+
+/* ==================== 极简透明童话启幕入口（不遮星夜冰湖，点击即解锁立体音效） ==================== */
+body.curtain-active .ui-chrome,
+body.curtain-active #hero-title {
+  opacity: 0 !important;
+  pointer-events: none !important;
+}
+
+.curtain-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 38;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: radial-gradient(circle at 50% 54%, rgba(5, 10, 26, 0.34) 0%, rgba(4, 8, 22, 0.08) 46%, transparent 78%);
+  transition: opacity 0.72s cubic-bezier(0.22, 1, 0.36, 1), transform 0.72s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.curtain-overlay.leaving {
+  opacity: 0;
+  transform: scale(1.03);
+  pointer-events: none;
+}
+
+.curtain-inner {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  margin-top: 8vh;
+  max-width: min(560px, 90vw);
+}
+
+.curtain-eyebrow {
+  margin: 0 0 10px;
+  font-size: 11px;
+  letter-spacing: 0.34em;
+  color: rgba(246, 224, 178, 0.84);
+  text-shadow: 0 2px 14px rgba(2, 5, 16, 0.9);
+}
+
+.curtain-title {
+  margin: 0;
+  font-family: var(--font-serif);
+  font-size: clamp(32px, 5.2vw, 58px);
+  font-weight: 500;
+  letter-spacing: 0.06em;
+  background: linear-gradient(180deg, #fffdf6 0%, #f7dca0 68%, #d7ab5e 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  filter: drop-shadow(0 6px 26px rgba(247, 218, 152, 0.32));
+}
+
+.curtain-greeting {
+  margin: 12px 0 30px;
+  font-size: 14px;
+  letter-spacing: 0.14em;
+  color: rgba(235, 240, 255, 0.82);
+  text-shadow: 0 2px 16px rgba(2, 5, 18, 0.92);
+}
+
+@keyframes curtain-glow {
+  0%, 100% {
+    box-shadow: 0 10px 36px rgba(0, 0, 0, 0.45), 0 0 24px rgba(247, 216, 148, 0.24), inset 0 1px 0 rgba(255, 250, 232, 0.32);
+  }
+  50% {
+    box-shadow: 0 12px 42px rgba(0, 0, 0, 0.52), 0 0 42px rgba(247, 216, 148, 0.48), inset 0 1px 0 rgba(255, 250, 232, 0.48);
+  }
+}
+
+.curtain-btn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding: 13px 34px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 236, 188, 0.56);
+  background: linear-gradient(135deg, rgba(255, 244, 214, 0.16), rgba(16, 26, 56, 0.52));
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  color: #fff8e6;
+  font-family: var(--font-serif);
+  font-size: 15.5px;
+  letter-spacing: 0.22em;
+  text-indent: 0.22em;
+  cursor: pointer;
+  animation: curtain-glow 3.0s ease-in-out infinite;
+  transition: transform 0.28s cubic-bezier(0.22, 1, 0.36, 1), border-color 0.28s ease, background 0.28s ease;
+}
+
+.curtain-btn:hover {
+  transform: translateY(-2px) scale(1.035);
+  border-color: rgba(255, 245, 214, 0.90);
+  background: linear-gradient(135deg, rgba(255, 244, 214, 0.28), rgba(24, 38, 78, 0.62));
+}
+
+.curtain-btn:active {
+  transform: translateY(0) scale(0.985);
+}
+
+.curtain-star-icon {
+  width: 17px;
+  height: 17px;
+  color: #ffe8a8;
+  filter: drop-shadow(0 0 8px rgba(255, 232, 168, 0.85));
+}
+
+.curtain-sound-hint {
+  margin-top: 16px;
+  font-size: 11.5px;
+  letter-spacing: 0.16em;
+  color: rgba(214, 224, 248, 0.66);
+  text-shadow: 0 2px 12px rgba(2, 5, 16, 0.92);
+}
+
+.gesture-hud {
+  width: 236px !important;
+}
+
+.gesture-legend {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 5px;
+  margin-top: 8px;
+}
+
+.gesture-legend-item {
+  padding: 4px 6px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.10);
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--text-dim);
+  font-size: 11px;
+  line-height: 1.25;
+  text-align: center;
+  white-space: nowrap;
+  transition: all 0.2s ease;
+}
+
+.gesture-legend-item.active {
+  border-color: var(--accent);
+  color: #16120c;
+  font-weight: 600;
+  background: linear-gradient(135deg, var(--accent-soft), var(--accent));
+  box-shadow: 0 2px 12px rgba(242, 211, 152, 0.34);
+}
+
+@media (max-width: 720px) {
+  .gesture-hud {
+    width: 186px !important;
+  }
+  .gesture-legend-item {
+    font-size: 10px;
+    padding: 3px 4px;
+  }
+  .theme-presets {
+    grid-template-columns: repeat(4, minmax(0, 1fr)) !important;
+  }
+  .formation-popover {
+    bottom: calc(max(18px, env(safe-area-inset-bottom)) + 72px);
+    max-width: 94vw;
+    gap: 3px;
+    padding: 5px;
+  }
+  .formation-chip {
+    padding: 6px 10px;
+    font-size: 11.5px;
   }
 }

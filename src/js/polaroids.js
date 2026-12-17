@@ -504,6 +504,25 @@ export class PolaroidManager {
     this.haloTex = buildTargetHaloTexture();
     this.haloGeo = new THREE.PlaneGeometry(this.cardW * 1.18, this.cardH * 1.16);
 
+    // 复用临时对象消除每帧 GC 抖动
+    this._tmpWorldPos = new THREE.Vector3();
+    this._tmpProj = new THREE.Vector3();
+    this._tmpForward = new THREE.Vector3();
+    this._tmpFocusWorldPos = new THREE.Vector3();
+    this._tmpFocusLocalPos = new THREE.Vector3();
+    this._tmpCamLocalPos = new THREE.Vector3();
+    this._tmpPos = new THREE.Vector3();
+    this._tmpToCamDir = new THREE.Vector3();
+    this._tmpTopWorld = new THREE.Vector3();
+    this._tmpInvRootMat = new THREE.Matrix4();
+    this._tmpInvRootQuat = new THREE.Quaternion();
+    this._tmpTiltEuler = new THREE.Euler(0, 0, 0, 'YXZ');
+    this._tmpTiltQuat = new THREE.Quaternion();
+    this._tmpFocusWorldQuat = new THREE.Quaternion();
+    this._tmpFocusLocalQuat = new THREE.Quaternion();
+    this._tmpQuat = new THREE.Quaternion();
+    this._tmpLookDummy = new THREE.Object3D();
+
     // 供 UI 消费的最新锁定态
     this.targetHudState = {
       visible: false,
@@ -858,8 +877,8 @@ export class PolaroidManager {
       const aimX = this.gestureAimNDC ? this.gestureAimNDC.x : 0;
       const aimY = this.gestureAimNDC ? this.gestureAimNDC.y : 0;
       const camPos = cam.position;
-      const worldPos = new THREE.Vector3();
-      const proj = new THREE.Vector3();
+      const worldPos = this._tmpWorldPos;
+      const proj = this._tmpProj;
 
       let bestId = null;
       let bestScore = Infinity;
@@ -895,30 +914,30 @@ export class PolaroidManager {
     // 先解析当前锁定目标
     this._resolveTarget(cam);
 
-    const forward = new THREE.Vector3(0, 0, -1).applyQuaternion(cam.quaternion);
-    const focusWorldPos = cam.position.clone().addScaledVector(forward, 3.65);
-    const invRootMat = new THREE.Matrix4().copy(this.xmasScene.treeRoot.matrixWorld).invert();
-    const invRootQuat = new THREE.Quaternion();
+    const forward = this._tmpForward.set(0, 0, -1).applyQuaternion(cam.quaternion);
+    const focusWorldPos = this._tmpFocusWorldPos.copy(cam.position).addScaledVector(forward, 3.65);
+    const invRootMat = this._tmpInvRootMat.copy(this.xmasScene.treeRoot.matrixWorld).invert();
+    const invRootQuat = this._tmpInvRootQuat;
     this.xmasScene.treeRoot.getWorldQuaternion(invRootQuat).invert();
 
-    const focusLocalPos = focusWorldPos.clone().applyMatrix4(invRootMat);
+    const focusLocalPos = this._tmpFocusLocalPos.copy(focusWorldPos).applyMatrix4(invRootMat);
 
-    const tiltEuler = new THREE.Euler(
+    const tiltEuler = this._tmpTiltEuler.set(
       this.pointerTilt.y * 0.14,
       this.pointerTilt.x * 0.18 + this.flipAngle,
       0,
       'YXZ'
     );
-    const tiltQuat = new THREE.Quaternion().setFromEuler(tiltEuler);
-    const focusWorldQuat = cam.quaternion.clone().multiply(tiltQuat);
-    const focusLocalQuat = invRootQuat.clone().multiply(focusWorldQuat);
+    const tiltQuat = this._tmpTiltQuat.setFromEuler(tiltEuler);
+    const focusWorldQuat = this._tmpFocusWorldQuat.copy(cam.quaternion).multiply(tiltQuat);
+    const focusLocalQuat = this._tmpFocusLocalQuat.copy(invRootQuat).multiply(focusWorldQuat);
 
     // 相机在 treeRoot 局部空间的朝向（供被锁定卡片优雅微转向观众）
-    const camLocalPos = cam.position.clone().applyMatrix4(invRootMat);
-    const tmpPos = new THREE.Vector3();
-    const tmpQuat = new THREE.Quaternion();
-    const toCamDir = new THREE.Vector3();
-    const lookDummy = new THREE.Object3D();
+    const camLocalPos = this._tmpCamLocalPos.copy(cam.position).applyMatrix4(invRootMat);
+    const tmpPos = this._tmpPos;
+    const tmpQuat = this._tmpQuat;
+    const toCamDir = this._tmpToCamDir;
+    const lookDummy = this._tmpLookDummy;
 
     const hasTarget = Boolean(this.targetedId) && !this.focusedId;
     const scatterActive = scatter > 0.25;
@@ -957,10 +976,15 @@ export class PolaroidManager {
       card.mesh.position.lerpVectors(tmpPos, focusLocalPos, f);
       card.mesh.quaternion.slerpQuaternions(tmpQuat, focusLocalQuat, f);
 
-      const baseScale = THREE.MathUtils.lerp(0.66, 0.9, ease) * (0.35 + 0.65 * wake);
+      const wf = typeof this.xmasScene.wakeFront === 'number' ? this.xmasScene.wakeFront : 1.45;
+      const cardH01 = THREE.MathUtils.clamp((card.treePos.y + 3.75) / 8.0, 0, 1);
+      const cardWake = THREE.MathUtils.smoothstep(wf - cardH01 * 0.98, 0.04, 0.30);
+      const pop = cardWake > 0.01 && cardWake < 0.99 ? 1 + Math.sin(cardWake * Math.PI) * 0.16 : 1;
+      const baseScale = THREE.MathUtils.lerp(0.66, 0.9, ease) * cardWake * pop;
       const targetScale = baseScale * (1 + card.targetMix * 0.22);
       const scale = THREE.MathUtils.lerp(targetScale, 1.48, f);
-      card.mesh.scale.setScalar(scale);
+      card.mesh.visible = scale > 0.004;
+      card.mesh.scale.setScalar(Math.max(0.001, scale));
 
       // 3D 鎏金锁定框脉冲显现
       if (card.haloMat) {
@@ -982,10 +1006,11 @@ export class PolaroidManager {
       const idx = this.cards.findIndex((c) => c.id === this.targetedId);
       const card = this.cards[idx];
       if (card) {
-        const worldPos = new THREE.Vector3();
+        const worldPos = this._tmpWorldPos;
         card.mesh.getWorldPosition(worldPos);
         // 锚定到卡片顶部略上方一点
-        const topWorld = worldPos.clone().add(new THREE.Vector3(0, 0.82 * card.mesh.scale.y, 0));
+        const topWorld = this._tmpTopWorld.copy(worldPos);
+        topWorld.y += 0.82 * card.mesh.scale.y;
         topWorld.project(cam);
         const inViewport = topWorld.z >= -1 && topWorld.z <= 1 && Math.abs(topWorld.x) <= 0.98 && Math.abs(topWorld.y) <= 0.98;
         this.targetHudState = {

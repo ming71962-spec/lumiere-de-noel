@@ -142,6 +142,50 @@ export class XmasAudioEngine {
 
     // 辅助律动脉冲
     this.synthPulse = 0;
+    this._noiseBuffer = null;
+  }
+
+  async unlock() {
+    try {
+      this._ensureContext();
+      if (this.ctx && this.ctx.state === 'suspended') {
+        await this.ctx.resume();
+      }
+    } catch {
+      // 忽略旧浏览器解锁异常
+    }
+  }
+
+  setMusicDucking(level = 0.78, rampSec = 0.6) {
+    if (!this.ctx || !this.musicGain) return;
+    const now = this.ctx.currentTime;
+    const target = Math.max(0.001, Math.min(1.0, level));
+    try {
+      this.musicGain.gain.cancelScheduledValues(now);
+      this.musicGain.gain.setValueAtTime(Math.max(this.musicGain.gain.value, 0.001), now);
+      this.musicGain.gain.linearRampToValueAtTime(target, now + Math.max(rampSec, 0.04));
+    } catch {
+      this.musicGain.gain.value = target;
+    }
+  }
+
+  _getNoiseBuffer() {
+    if (this._noiseBuffer && this.ctx) return this._noiseBuffer;
+    if (!this.ctx) return null;
+    const len = Math.floor(this.ctx.sampleRate * 1.6);
+    const buf = this.ctx.createBuffer(2, len, this.ctx.sampleRate);
+    for (let ch = 0; ch < 2; ch++) {
+      const data = buf.getChannelData(ch);
+      let last = 0;
+      for (let i = 0; i < len; i++) {
+        const white = Math.random() * 2 - 1;
+        // 轻微柔化极高频毛刺，令水花听感温润有电影感
+        last = last * 0.28 + white * 0.72;
+        data[i] = last;
+      }
+    }
+    this._noiseBuffer = buf;
+    return buf;
   }
 
   _ensureContext() {
@@ -401,8 +445,8 @@ export class XmasAudioEngine {
     return (SONGS[this.songId] || SONGS.silentNight).name;
   }
 
-  getBeatEnergy() {
-    this.synthPulse *= 0.92;
+  getBeatEnergy(dt = 1 / 60) {
+    this.synthPulse *= Math.exp(-dt * 5.0);
     if (!this.isPlaying || !this.analyser) return this.synthPulse * 0.4;
 
     this.analyser.getByteFrequencyData(this.freqData);
@@ -521,5 +565,342 @@ export class XmasAudioEngine {
     og.connect(this.sfxGain);
     osc.start(now);
     osc.stop(now + 0.5);
+  }
+
+  /**
+   * 迪士尼许愿星弧线划过音效（空灵竖琴泛音滑奏）
+   */
+  playWishingStar() {
+    if (!this.ctx) {
+      try { this._ensureContext(); } catch { return; }
+    }
+    if (!this.ctx || this.ctx.state !== 'running') return;
+    const ctx = this.ctx;
+    const now = ctx.currentTime + 0.01;
+    const scale = ['G5', 'B5', 'D6', 'F#6', 'G6', 'A6', 'B6', 'D7'];
+    scale.forEach((n, idx) => {
+      const f = noteToFreq(n);
+      const t = now + idx * 0.048;
+      const osc = ctx.createOscillator();
+      const harm = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      harm.type = 'triangle';
+      osc.frequency.setValueAtTime(f, t);
+      harm.frequency.setValueAtTime(f * 2, t);
+      gain.gain.setValueAtTime(0.0001, t);
+      gain.gain.exponentialRampToValueAtTime(0.085 * (1 - idx * 0.055), t + 0.012);
+      gain.gain.exponentialRampToValueAtTime(0.0001, t + 1.35);
+      osc.connect(gain);
+      const hGain = ctx.createGain();
+      hGain.gain.value = 0.22;
+      harm.connect(hGain);
+      hGain.connect(gain);
+      gain.connect(this.sfxGain);
+      osc.start(t);
+      harm.start(t);
+      osc.stop(t + 1.4);
+      harm.stop(t + 1.4);
+    });
+  }
+
+  /**
+   * 梦幻童话烟花绽放音效（远空低频柔震 + 晶莹星尘噼啪闪烁）
+   */
+  playFireworkSound(intensity = 1.0) {
+    if (!this.ctx) {
+      try { this._ensureContext(); } catch { return; }
+    }
+    if (!this.ctx || this.ctx.state !== 'running') return;
+    const ctx = this.ctx;
+    const now = ctx.currentTime + 0.01;
+    const vol = Math.min(1.2, Math.max(0.35, intensity));
+
+    // 1. 柔和远景低频鼓震
+    const boomOsc = ctx.createOscillator();
+    const boomGain = ctx.createGain();
+    boomOsc.type = 'sine';
+    boomOsc.frequency.setValueAtTime(118, now);
+    boomOsc.frequency.exponentialRampToValueAtTime(34, now + 0.34);
+    boomGain.gain.setValueAtTime(0.0001, now);
+    boomGain.gain.linearRampToValueAtTime(0.16 * vol, now + 0.018);
+    boomGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.42);
+    boomOsc.connect(boomGain);
+    boomGain.connect(this.sfxGain);
+    boomOsc.start(now);
+    boomOsc.stop(now + 0.45);
+
+    // 2. 柔雾绽放气浪声
+    const dur = 0.72;
+    const buf = ctx.createBuffer(1, Math.floor(ctx.sampleRate * dur), ctx.sampleRate);
+    const data = buf.getChannelData(0);
+    for (let i = 0; i < data.length; i++) {
+      const env = Math.pow(1 - i / data.length, 2.2);
+      data[i] = (Math.random() * 2 - 1) * env;
+    }
+    const noise = ctx.createBufferSource();
+    noise.buffer = buf;
+    const lp = ctx.createBiquadFilter();
+    lp.type = 'bandpass';
+    lp.frequency.setValueAtTime(860, now);
+    lp.frequency.exponentialRampToValueAtTime(260, now + dur);
+    lp.Q.value = 0.9;
+    const ng = ctx.createGain();
+    ng.gain.setValueAtTime(0.11 * vol, now);
+    ng.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+    noise.connect(lp);
+    lp.connect(ng);
+    ng.connect(this.sfxGain);
+    noise.start(now);
+
+    // 3. 梦幻星尘垂落高音铃点
+    const sparkles = ['E6', 'G6', 'B6', 'D7', 'F#7'];
+    for (let i = 0; i < 4; i++) {
+      const t = now + 0.09 + i * 0.075 + Math.random() * 0.04;
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(noteToFreq(sparkles[(i + Math.floor(Math.random() * 2)) % sparkles.length]), t);
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.exponentialRampToValueAtTime(0.035 * vol, t + 0.008);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + 0.55);
+      osc.connect(g);
+      g.connect(this.sfxGain);
+      osc.start(t);
+      osc.stop(t + 0.6);
+    }
+  }
+
+  /**
+   * 形态变幻魔法竖琴滑音（圣树 / 城堡 / 星河 / 圣冠）
+   */
+  playMorphChime(mode = 'tree') {
+    if (!this.ctx) {
+      try { this._ensureContext(); } catch { return; }
+    }
+    if (!this.ctx || this.ctx.state !== 'running') return;
+    const ctx = this.ctx;
+    const now = ctx.currentTime + 0.01;
+    const chords = {
+      tree: ['C5', 'E5', 'G5', 'C6', 'E6', 'G6'],
+      castle: ['D5', 'F#5', 'A5', 'D6', 'F#6', 'A6', 'D7'],
+      galaxy: ['G4', 'D5', 'A5', 'B5', 'E6', 'G6'],
+      carousel: ['F5', 'A5', 'C6', 'E6', 'G6', 'C7'],
+    };
+    const notes = chords[mode] || chords.tree;
+    notes.forEach((n, idx) => {
+      const f = noteToFreq(n);
+      const t = now + idx * 0.06;
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      osc.type = 'sine';
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.exponentialRampToValueAtTime(0.09 * (1 - idx * 0.07), t + 0.012);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + 1.5);
+      osc.frequency.setValueAtTime(f, t);
+      osc.connect(g);
+      g.connect(this.sfxGain);
+      osc.start(t);
+      osc.stop(t + 1.55);
+    });
+  }
+
+  /**
+   * 坠星轻点冰湖的水晶涟漪声效（清脆水滴泛音 + 柔和湖面波纹微响）
+   */
+  /**
+   * 第一幕星冠自月穹高速俯冲的星尘气流与仙音滑降声效
+   */
+  playFallingStarSwoosh() {
+    if (!this.ctx) {
+      try { this._ensureContext(); } catch { return; }
+    }
+    if (!this.ctx || this.ctx.state !== 'running') return;
+    const ctx = this.ctx;
+    const now = ctx.currentTime + 0.02;
+
+    // 柔润高空风切滑降（带通滤波气声由清亮高空俯冲向低空水面）
+    const nBuf = this._getNoiseBuffer();
+    if (nBuf) {
+      const src = ctx.createBufferSource();
+      src.buffer = nBuf;
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.Q.value = 3.2;
+      bp.frequency.setValueAtTime(2600, now);
+      bp.frequency.exponentialRampToValueAtTime(520, now + 1.82);
+
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.0001, now);
+      g.gain.exponentialRampToValueAtTime(0.065, now + 0.45);
+      g.gain.exponentialRampToValueAtTime(0.11, now + 1.65);
+      g.gain.exponentialRampToValueAtTime(0.0001, now + 1.92);
+
+      src.connect(bp);
+      bp.connect(g);
+      g.connect(this.sfxGain);
+      src.start(now);
+      src.stop(now + 1.96);
+    }
+
+    // 星辉俯冲轻盈下坠碎音
+    const notes = ['G7', 'E7', 'D7', 'B6', 'G6', 'E6'];
+    notes.forEach((n, i) => {
+      const t = now + 0.12 + i * 0.24;
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(noteToFreq(n), t);
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.exponentialRampToValueAtTime(0.036, t + 0.02);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + 0.85);
+      osc.connect(g);
+      g.connect(this.sfxGain);
+      osc.start(t);
+      osc.stop(t + 0.9);
+    });
+  }
+
+  /**
+   * 轻盈空灵的触水声效：
+   * 1. 极轻柔的表面张力温润微鸣（摒弃沉重落石低频闷响）
+   * 2. 短促清透的高频丝纱水气与 3~4 粒零星微露回落清音
+   * 3. 迪士尼水晶清透涟漪泛音串（优雅灵动余韵）
+   */
+  playWaterRipple(hitIndex = 1) {
+    if (!this.ctx) {
+      try { this._ensureContext(); } catch { return; }
+    }
+    if (!this.ctx || this.ctx.state !== 'running') return;
+    const ctx = this.ctx;
+    const now = ctx.currentTime + 0.008;
+
+    // ---- 第一层：轻柔温润的水面张力轻点（克制而有呼吸感） ----
+    const subStart = hitIndex === 1 ? 230 : (hitIndex === 2 ? 268 : 210);
+    const subEnd = hitIndex === 1 ? 102 : (hitIndex === 2 ? 124 : 92);
+    const subPeak = hitIndex === 3 ? 0.068 : (hitIndex === 1 ? 0.056 : 0.046);
+
+    const subOsc = ctx.createOscillator();
+    const subGain = ctx.createGain();
+    subOsc.type = 'sine';
+    subOsc.frequency.setValueAtTime(subStart, now);
+    subOsc.frequency.exponentialRampToValueAtTime(subEnd, now + 0.14);
+    subGain.gain.setValueAtTime(0.0001, now);
+    subGain.gain.exponentialRampToValueAtTime(subPeak, now + 0.012);
+    subGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.18);
+    subOsc.connect(subGain);
+    subGain.connect(this.sfxGain);
+    subOsc.start(now);
+    subOsc.stop(now + 0.22);
+
+    // ---- 第二层：短促轻盈的丝纱水雾拂声 + 零星晶莹回落微露 ----
+    const nBuf = this._getNoiseBuffer();
+    if (nBuf) {
+      const splashSrc = ctx.createBufferSource();
+      splashSrc.buffer = nBuf;
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.Q.value = 2.4;
+      bp.frequency.setValueAtTime(hitIndex === 2 ? 2900 : 2400, now);
+      bp.frequency.exponentialRampToValueAtTime(4800, now + 0.055);
+      bp.frequency.exponentialRampToValueAtTime(2100, now + (hitIndex === 3 ? 0.32 : 0.24));
+
+      const hp = ctx.createBiquadFilter();
+      hp.type = 'highpass';
+      hp.frequency.value = 1550;
+
+      const spGain = ctx.createGain();
+      const spAmp = hitIndex === 3 ? 0.052 : (hitIndex === 1 ? 0.044 : 0.036);
+      spGain.gain.setValueAtTime(0.0001, now);
+      spGain.gain.exponentialRampToValueAtTime(spAmp, now + 0.016);
+      spGain.gain.exponentialRampToValueAtTime(spAmp * 0.28, now + 0.10);
+      spGain.gain.exponentialRampToValueAtTime(0.0001, now + (hitIndex === 3 ? 0.34 : 0.26));
+
+      splashSrc.connect(bp);
+      bp.connect(hp);
+      hp.connect(spGain);
+      spGain.connect(this.sfxGain);
+      splashSrc.start(now);
+      splashSrc.stop(now + 0.38);
+    }
+
+    // 3~4 粒轻巧回落的晶露滴答（清澈上挑 plip，留白透气）
+    const dropCount = hitIndex === 3 ? 4 : 3;
+    for (let d = 0; d < dropCount; d++) {
+      const dtOff = 0.11 + d * 0.085 + Math.random() * 0.035;
+      const f0 = 960 + Math.random() * 920 + (hitIndex === 2 ? 200 : 0);
+      const dOsc = ctx.createOscillator();
+      const dGain = ctx.createGain();
+      dOsc.type = 'sine';
+      dOsc.frequency.setValueAtTime(f0 * 0.78, now + dtOff);
+      dOsc.frequency.exponentialRampToValueAtTime(f0 * 1.42, now + dtOff + 0.048);
+      dGain.gain.setValueAtTime(0.0001, now + dtOff);
+      dGain.gain.exponentialRampToValueAtTime(0.024 * (1 - d * 0.14), now + dtOff + 0.007);
+      dGain.gain.exponentialRampToValueAtTime(0.0001, now + dtOff + 0.078);
+      dOsc.connect(dGain);
+      dGain.connect(this.sfxGain);
+      dOsc.start(now + dtOff);
+      dOsc.stop(now + dtOff + 0.09);
+    }
+
+    // ---- 第三层：清透童话主水滴基音 + 空灵水晶涟漪泛音串 ----
+    const baseFreq = hitIndex === 1 ? 783.99 : (hitIndex === 2 ? 987.77 : 1046.5);
+    const dropOsc = ctx.createOscillator();
+    const dropGain = ctx.createGain();
+    dropOsc.type = 'sine';
+    dropOsc.frequency.setValueAtTime(baseFreq * 0.80, now);
+    dropOsc.frequency.exponentialRampToValueAtTime(baseFreq * 1.28, now + 0.085);
+    dropGain.gain.setValueAtTime(0.0001, now);
+    dropGain.gain.exponentialRampToValueAtTime(0.088, now + 0.010);
+    dropGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.62);
+    dropOsc.connect(dropGain);
+    dropGain.connect(this.sfxGain);
+    dropOsc.start(now);
+    dropOsc.stop(now + 0.68);
+
+    const shimmerNotes = hitIndex === 3
+      ? ['C6', 'E6', 'G6', 'B6', 'D7', 'G7']
+      : (hitIndex === 2 ? ['G5', 'B5', 'D6', 'G6', 'B6'] : ['E5', 'B5', 'E6', 'G#6', 'B6']);
+    shimmerNotes.forEach((n, i) => {
+      const t = now + 0.030 + i * 0.056;
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(noteToFreq(n), t);
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.exponentialRampToValueAtTime(0.048 * (1 - i * 0.1), t + 0.01);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + 1.15);
+      osc.connect(g);
+      g.connect(this.sfxGain);
+      osc.start(t);
+      osc.stop(t + 1.2);
+    });
+  }
+
+  /**
+   * 螺旋织梦上升竖琴滑音（随星冠盘升层层攀高）
+   */
+  playSpiralArpeggio() {
+    if (!this.ctx) {
+      try { this._ensureContext(); } catch { return; }
+    }
+    if (!this.ctx || this.ctx.state !== 'running') return;
+    const ctx = this.ctx;
+    const now = ctx.currentTime + 0.02;
+    const scale = ['C5', 'D5', 'E5', 'G5', 'A5', 'B5', 'C6', 'D6', 'E6', 'G6', 'A6', 'B6', 'C7', 'E7'];
+    scale.forEach((n, idx) => {
+      const t = now + idx * 0.185;
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(noteToFreq(n), t);
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.exponentialRampToValueAtTime(0.062, t + 0.018);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + 1.35);
+      osc.connect(g);
+      g.connect(this.sfxGain);
+      osc.start(t);
+      osc.stop(t + 1.4);
+    });
   }
 }
